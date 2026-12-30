@@ -76,6 +76,7 @@
         </service>
         <activity
             android:name=".RoomActivity"
+            android:theme="@style/Room"
             android:exported="false"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden" />

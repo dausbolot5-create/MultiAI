@@ -1,0 +1,6 @@
+<resources>
+    <!-- Tembus pandang: halaman AI di belakang Ruang tetap dirender -->
+    <style name="Room" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowIsTranslucent">true</item>
+    </style>
+</resources>

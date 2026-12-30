@@ -51,7 +51,7 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
 
     // Pemilih balasan per situs; bisa berubah kalau tampilan situs diubah
     private val answers = "({'gemini.google.com':'model-response message-content'," +
-        "'chatgpt.com':'[data-message-author-role=assistant]'," +
+        "'chatgpt.com':'[role=region] [dir=auto]:not([contenteditable=true]):not([contenteditable=true] *)'," +
         "'claude.ai':'[data-testid=assistant-message] p:not([data-testid=TurnStatus] *),[data-testid=assistant-message] pre:not([data-testid=TurnStatus] *),[data-testid=assistant-message] ul:not([data-testid=TurnStatus] *),[data-testid=assistant-message] ol:not([data-testid=TurnStatus] *),[data-testid=assistant-message] table:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h1:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h2:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h4:not([data-testid=TurnStatus] *),[data-testid=assistant-message] blockquote:not([data-testid=TurnStatus] *)'," +
         "'chat.deepseek.com':'.ds-markdown'," +
         "'chat.qwen.ai':'.qwen-markdown,.response-message-content'}[location.hostname]||'.markdown,.prose,[class*=markdown]')"
@@ -71,7 +71,7 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
             "return true})(" + JSONObject.quote(text) + ")"
         page.evaluateJavascript(script) {
             if (it == "true") {
-                watch(id, page, "", 0, 0)
+                watch(id, page, text, "", 0, 0)
             } else if (tries < 5) {
                 handler.postDelayed({ if (busy[id]?.first === page) send(id, page, text, tries + 1) }, 2000)
             } else {
@@ -82,10 +82,10 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
     }
 
     // Balasan dianggap selesai kalau teksnya tidak berubah selama 8 detik
-    private fun watch(id: String, page: WebView, last: String, same: Int, count: Int) {
-        val script = "(function(){var q=" + answers + ";return Array.from(document.querySelectorAll(q))" +
+    private fun watch(id: String, page: WebView, sent: String, last: String, same: Int, count: Int) {
+        val script = "(function(m){var clean=function(s){return s.replace(/\\s+/g,' ').trim()};var q=" + answers + ";return Array.from(document.querySelectorAll(q))" +
             ".filter(function(e){return !e.__mfOld&&!(e.parentElement&&e.parentElement.closest(q))})" +
-            ".map(function(e){return e.innerText.trim()}).filter(Boolean).join('\\n')})()"
+            ".map(function(e){return e.innerText.trim()}).filter(function(s){return s&&clean(s)!==clean(m)}).join('\\n')})(" + JSONObject.quote(sent) + ")"
         handler.postDelayed({
             if (busy[id]?.first !== page) return@postDelayed
             page.evaluateJavascript(script) { raw ->
@@ -94,7 +94,7 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
                 when {
                     stable >= 4 -> finish(id, page, now)
                     count >= 120 -> finish(id, page, now.ifEmpty { "!balasan tidak terbaca, cek halaman AI ini" })
-                    else -> watch(id, page, now, stable, count + 1)
+                    else -> watch(id, page, sent, now, stable, count + 1)
                 }
             }
         }, 2000)
