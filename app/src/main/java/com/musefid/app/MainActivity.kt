@@ -379,9 +379,7 @@ open class MainActivity : Activity() {
         activeId = account.id
         // Proxy WebView berlaku se-aplikasi: kalau proxy berbeda, tutup semua halaman
         if (activeProxy != account.proxy) closeWeb()
-        if (!keepFile().exists()) web?.onPause()
         closePopup()
-        container.removeAllViews()
         val info = if (account.proxy.isEmpty()) "tanpa proxy" else Core.parseProxy(account.proxy).ifEmpty { "proxy rusak, isi ulang" }
         picker.text = "${serviceOf(account.id).name}: ${account.name}  •  ${if (account.proxy.isEmpty()) "tanpa proxy" else "Proxy"} ▾"
         showAvatar()
@@ -391,14 +389,14 @@ open class MainActivity : Activity() {
         val cached = webs[key]
         val page = cached ?: createWeb(account.id).also { webs[key] = it }
         web = page
-        container.addView(page)
+        if (page.parent == null) container.addView(page) else page.bringToFront()
         page.onResume()
         showProgress(if (cached == null) 0 else page.progress)
         retry.visibility = if (page in failed) View.VISIBLE else View.GONE
         // Simpan paling banyak 5 halaman supaya RAM tidak penuh
         while (webs.size > if (multi) 5 else 1) {
             val oldest = webs.keys.first()
-            webs.remove(oldest)?.destroy()
+            webs.remove(oldest)?.let { container.removeView(it); it.destroy() }
         }
         if (cached == null) withProxy(account) {
             if (webs[key] === page) page.loadUrl(serviceOf(account.id).url)

@@ -52,7 +52,7 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
     // Pemilih balasan per situs; bisa berubah kalau tampilan situs diubah
     private val answers = "({'gemini.google.com':'model-response message-content'," +
         "'chatgpt.com':'[data-message-author-role=assistant]'," +
-        "'claude.ai':'.font-claude-response,.font-claude-message'," +
+        "'claude.ai':'[data-testid=assistant-message] p:not([data-testid=TurnStatus] *),[data-testid=assistant-message] pre:not([data-testid=TurnStatus] *),[data-testid=assistant-message] ul:not([data-testid=TurnStatus] *),[data-testid=assistant-message] ol:not([data-testid=TurnStatus] *),[data-testid=assistant-message] table:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h1:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h2:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h4:not([data-testid=TurnStatus] *),[data-testid=assistant-message] blockquote:not([data-testid=TurnStatus] *)'," +
         "'chat.deepseek.com':'.ds-markdown'," +
         "'chat.qwen.ai':'.qwen-markdown,.response-message-content'}[location.hostname]||'.markdown,.prose,[class*=markdown]')"
 
@@ -62,7 +62,10 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
             "document.querySelectorAll(" + answers + ").forEach(function(e){e.__mfOld=1});t.focus();" +
             "if(t.tagName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,m);t.dispatchEvent(new Event('input',{bubbles:true}))}" +
             "else{document.execCommand('selectAll');document.execCommand('insertText',false,m)}" +
-            "setTimeout(function(){var b=Array.from(document.querySelectorAll('button')).find(function(x){" +
+            "setTimeout(function(){var b=null;if(location.hostname==='chat.deepseek.com'){var p=t;while(p&&!p.querySelector('input[type=file]'))p=p.parentElement;" +
+            "if(p){var r=p.querySelectorAll('[role=button]');b=r[r.length-1]}}" +
+            "else b=document.querySelector('[data-testid=chat-input-send],[data-testid=send-button],button[aria-label=Kirim]');" +
+            "if(!b)b=Array.from(document.querySelectorAll('button')).find(function(x){" +
             "return !x.disabled&&x.offsetWidth>0&&/send|kirim|submit/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('data-testid')||'')+' '+x.className)});" +
             "if(b)b.click();else t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}))},800);" +
             "return true})(" + JSONObject.quote(text) + ")"
