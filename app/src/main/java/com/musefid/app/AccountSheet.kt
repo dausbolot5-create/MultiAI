@@ -46,7 +46,6 @@ object AccountSheet {
 
         val tiles = LinearLayout(a)
         accounts.forEach { (id, name) ->
-            val alive = File(a.filesDir, "room").listFiles().orEmpty().any { it.name.startsWith("alive_$id@") && System.currentTimeMillis() - it.lastModified() < 6000 }
             val avatar = ImageView(a).apply {
                 background = Glass.panel(a, s.copy(opacity = 45), 999)
                 val file = File(a.filesDir, "avatar_$id.png")
@@ -64,7 +63,7 @@ object AccountSheet {
                     background = Glass.panel(a, s.copy(opacity = 45), 999)
                 }, LinearLayout.LayoutParams(px(56), px(56)))
                 addView(text(name, 14f))
-                addView(text(if (alive) "● aktif" else "○ belum aktif", 11f))
+                addView(text(if (id == current) "✓ dipakai" else "login lain", 11f))
                 setOnClickListener { dialog.dismiss(); pick(id) }
             }
             tiles.addView(tile, LinearLayout.LayoutParams(px(104), -2).apply { marginEnd = px(8) })
@@ -97,7 +96,8 @@ object AccountSheet {
         chip("+", false, addService).contentDescription = "Tambah AI"
         sheet.addView(HorizontalScrollView(a).apply { addView(chips) },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(16) })
-        sheet.addView(text("Pilih Akun", 18f))
+        sheet.addView(text("Profil Login", 18f))
+        sheet.addView(text("Ganti AI pakai tombol di atas. Tiap profil login-nya terpisah.", 12f).apply { maxLines = 2; alpha = 0.7f })
         sheet.addView(HorizontalScrollView(a).apply { addView(tiles) },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = px(12); bottomMargin = px(8) })
         actions.chunked(2).forEach { pair ->

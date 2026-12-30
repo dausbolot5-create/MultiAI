@@ -29,7 +29,18 @@ class AccountStore(private val context: Context) {
             accounts.add(Account(o.getString("id"), o.getString("name"), Secret.open(o.optString("proxy")) ?: "rusak", s, o.optString("service", "gemini")))
         }
         if (accounts.isEmpty()) accounts.add(Account(newId(), "Akun 1", service = Services.load(context).first().id))
-        if (!file.exists()) save(accounts)
+        val active = runCatching { File(context.filesDir, "active").readText() }.getOrDefault("")
+        val used = mutableSetOf<String>()
+        var renamed = false
+        for (account in accounts.sortedBy { it.id != active }) {
+            if (used.add(account.name)) continue
+            var n = 2
+            while (accounts.any { it.name == "Akun $n" }) n++
+            accounts[accounts.indexOfFirst { it.id == account.id }] = account.copy(name = "Akun $n")
+            used.add("Akun $n")
+            renamed = true
+        }
+        if (renamed || !file.exists()) save(accounts)
         prefs.edit().remove("accounts").apply()
     }
 
