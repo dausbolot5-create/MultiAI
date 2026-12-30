@@ -1,0 +1,33 @@
+name: Build APK
+on: [push, workflow_dispatch]
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pasang kunci tanda tangan
+        env:
+          KS: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -z "$KS" ]; then echo "Secret KEYSTORE_B64 belum ada"; exit 1; fi
+          echo "$KS" | base64 -d > app/musefid.jks
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.9" }
+      - run: cargo install cargo-ndk --version 3.5.4 --locked
+      - run: cargo test
+        working-directory: core
+      - run: cargo ndk -t arm64-v8a -t armeabi-v7a -o ../app/src/main/jniLibs build --release
+        working-directory: core
+      - name: Cek page size 16 KB
+        run: readelf -lW app/src/main/jniLibs/arm64-v8a/libmusefid_core.so | grep LOAD | awk '$NF != "0x4000" { bad = 1 } END { exit bad }'
+      - run: gradle assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MultiAI-apk
+          path: app/build/outputs/apk/release/app-release.apk
