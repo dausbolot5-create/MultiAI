@@ -8,12 +8,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import org.json.JSONArray
@@ -45,9 +43,21 @@ class RoomActivity : Activity() {
         }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
         scroll = ScrollView(this).apply { addView(list) }
-        val target = spinner(listOf("Semua") + names.values)
+        val pickFile = File(room, "pick")
+        val picked = runCatching { pickFile.readLines() }.getOrDefault(emptyList()).filter { it in names }.toMutableSet()
+        if (picked.isEmpty()) picked.addAll(names.keys)
+        fun summary() = if (picked.size == names.size) "Semua AI ▾" else "${picked.size} dipilih ▾"
+        val target = Button(this).apply { text = summary() }
+        target.setOnClickListener { choose(picked) { pickFile.writeText(picked.joinToString("\n")); target.text = summary() } }
         val turns = listOf(2, 4, 6, 10, 20)
-        val count = spinner(turns.map { "$it giliran" }).apply { setSelection(2) }
+        var rounds = 6
+        val count = Button(this).apply { text = "$rounds giliran ▾" }
+        count.setOnClickListener {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Jumlah giliran diskusi")
+                .setItems(turns.map { "$it giliran" }.toTypedArray()) { _, i -> rounds = turns[i]; count.text = "$rounds giliran ▾" }
+                .glass()
+        }
         val input = EditText(this).apply {
             hint = "Pesan atau topik diskusi"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -58,9 +68,8 @@ class RoomActivity : Activity() {
         fun button(label: String, action: () -> Unit) = Button(this).apply { text = label; setOnClickListener { action() } }
         val send = button("Kirim") {
             val text = input.text.toString().trim()
-            val pick = target.selectedItemPosition
-            val ids = if (pick == 0) active() else listOf(names.keys.elementAt(pick - 1)).filter { it in active() }
-            if (ids.isEmpty()) toast("Akun belum aktif. Buka dulu akunnya.")
+            val ids = active().filter { it in picked }
+            if (ids.isEmpty()) toast("AI yang dicentang belum aktif. Buka dulu halamannya.")
             else if (text.isNotEmpty()) {
                 Talk.add("Kamu", text)
                 ids.forEach { Talk.post(it, text) }
@@ -69,10 +78,10 @@ class RoomActivity : Activity() {
         }
         val talk = button("Diskusi") {
             val text = input.text.toString().trim()
-            val ids = active()
-            if (ids.size < 2) toast("Butuh minimal 2 akun aktif")
+            val ids = active().filter { it in picked }
+            if (ids.size < 2) toast("Centang minimal 2 AI yang aktif")
             else if (text.isNotEmpty()) {
-                val n = turns[count.selectedItemPosition]
+                val n = rounds
                 Talk.group = ids; Talk.topic = text; Talk.turn = 0; Talk.left = n
                 Talk.add("Sistem", "Diskusi $n giliran: $text")
                 Talk.ask(ids[0], "Diskusi bersama AI lain. Topik: $text\nBeri pendapat singkat, maksimal 80 kata.")
@@ -113,7 +122,7 @@ class RoomActivity : Activity() {
         halt = stop
         fun label(value: String, size: Float) = TextView(this).apply { text = value; textSize = size; setTextColor(Color.WHITE) }
         fun lp(w: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, -2, weight).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-        listOf(send, talk, stop, clear, share).forEach {
+        listOf(send, talk, stop, clear, share, target, count).forEach {
             Glass.dress(it, style)
             it.isAllCaps = false
             it.minWidth = 0
@@ -165,9 +174,52 @@ class RoomActivity : Activity() {
 
     private fun active() = names.keys.filter { System.currentTimeMillis() - File(room, "alive_$it").lastModified() < 6000 }
 
-    private fun spinner(items: List<String>) = Spinner(this).apply {
-        adapter = ArrayAdapter(this@RoomActivity, android.R.layout.simple_spinner_dropdown_item, items)
-        setBackgroundColor(Color.rgb(60, 60, 60))
+    // Daftar centang, dikelompokkan per akun
+    private fun choose(picked: MutableSet<String>, done: () -> Unit) {
+        if (names.isEmpty()) return toast("Belum ada AI yang aktif")
+        val accent = android.content.res.ColorStateList.valueOf(Color.parseColor(Glass.presets[Glass.load(this).preset].accent))
+        val boxes = LinkedHashMap<String, android.widget.CheckBox>()
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(4), dp(24), dp(4)) }
+        names.entries.groupBy { it.value.substringAfter(" · ") }.forEach { (account, entries) ->
+            form.addView(TextView(this).apply {
+                text = account
+                textSize = 13f
+                setTextColor(accent.defaultColor)
+                setPadding(0, dp(12), 0, dp(4))
+            })
+            entries.forEach { (id, name) ->
+                val box = android.widget.CheckBox(this).apply {
+                    text = name.substringBefore(" · ")
+                    textSize = 16f
+                    setTextColor(Color.WHITE)
+                    buttonTintList = accent
+                    isChecked = id in picked
+                    setPadding(dp(8), dp(10), 0, dp(10))
+                }
+                boxes[id] = box
+                form.addView(box, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle("Pilih AI yang dipakai")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setPositiveButton("Pakai") { _, _ ->
+                val checked = boxes.filterValues { it.isChecked }.keys
+                if (checked.isEmpty()) toast("Centang minimal satu AI")
+                else {
+                    picked.clear()
+                    picked.addAll(checked)
+                    done()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .setNeutralButton("Semua / kosong", null)
+            .glass()
+        // Tombol ini tidak menutup dialog
+        dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+            val all = boxes.values.all { it.isChecked }
+            boxes.values.forEach { it.isChecked = !all }
+        }
     }
 
     private fun bubble(who: String, text: String) {
