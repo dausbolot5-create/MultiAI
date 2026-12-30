@@ -420,7 +420,7 @@ open class MainActivity : Activity() {
             "Pengaturan" to { showSettings() },
         )
         AccountSheet.show(
-            this, accounts.filter { it.service == current.id }.map { it.id to it.name }, activeId, actions,
+            this, accounts.map { it.id to it.name }, activeId, actions,
             Services.load(this), current.id,
             pickService = { openService(it) }, addService = { addService() }, removeService = { confirmDeleteService(it) },
         ) { open(it) }
@@ -430,13 +430,12 @@ open class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) (0..3).minByOrNull { s -> accounts.count { it.slot == s } } ?: 0 else 0
 
     private fun openService(service: Service) {
-        val existing = accounts.find { it.service == service.id }
-        if (existing != null) return open(existing.id)
-        if (!multi && accounts.isNotEmpty()) return toast("Perbarui Android System WebView untuk banyak akun")
-        val account = Account(newId(), "Akun 1", slot = freeSlot(), service = service.id)
-        accounts.add(account)
+        val i = accounts.indexOfFirst { it.id == activeId }
+        if (i < 0 || accounts[i].service == service.id) return
+        accounts[i] = accounts[i].copy(service = service.id)
         save()
-        open(account.id)
+        closeWeb()
+        open(activeId)
     }
 
     private fun addService() {
@@ -475,30 +474,17 @@ open class MainActivity : Activity() {
         if (Services.load(this).size == 1) return toast("Minimal satu AI")
         AlertDialog.Builder(this)
             .setTitle("Hapus ${service.name}?")
-            .setMessage("Semua akun dan login ${service.name} di HP ini ikut dihapus.")
+            .setMessage("${service.name} dihapus dari daftar. Akunmu tetap ada.")
             .setPositiveButton("Hapus") { _, _ ->
                 closeWeb()
-                accounts.filter { it.service == service.id }.forEach { account ->
-                    wipe(account.id)
-                    accounts.remove(account)
-                }
                 val rest = Services.load(this).filter { it.id != service.id }
                 Services.save(this, rest)
-                if (accounts.isEmpty()) openService(rest.first()) else {
-                    save()
-                    open(accounts.first().id)
-                }
+                accounts.replaceAll { if (it.service == service.id) it.copy(service = rest.first().id) else it }
+                save()
+                open(activeId)
             }
             .setNegativeButton("Batal", null)
             .glass()
-    }
-
-    private fun wipe(id: String) {
-        avatarFile(id).delete()
-        if (multi) ProfileStore.getInstance().getProfile(id)?.let {
-            it.cookieManager.removeAllCookies(null)
-            it.webStorage.deleteAllData()
-        }
     }
 
     private fun showSettings() {
@@ -742,7 +728,7 @@ open class MainActivity : Activity() {
         val page = web ?: return
         AlertDialog.Builder(this)
             .setTitle("Reset sesi akun ini?")
-            .setMessage("Cookie dan data situs akun aktif dihapus. Kamu harus login lagi.")
+            .setMessage("Login SEMUA AI di akun ini dihapus. Kamu harus login lagi.")
             .setPositiveButton("Reset") { _, _ ->
                 if (page !in webs.values) return@setPositiveButton
                 val profile = if (multi) WebViewCompat.getProfile(page) else null
@@ -790,7 +776,7 @@ open class MainActivity : Activity() {
             .setTitle("Akun baru")
             .setView(input)
             .setPositiveButton("Simpan") { _, _ ->
-                val name = input.text.toString().trim().ifEmpty { "Akun ${accounts.count { it.service == serviceOf(activeId).id } + 1}" }
+                val name = input.text.toString().trim().ifEmpty { "Akun ${accounts.size + 1}" }
                 val account = Account(newId(), name, slot = freeSlot(), service = serviceOf(activeId).id)
                 accounts.add(account)
                 save()
