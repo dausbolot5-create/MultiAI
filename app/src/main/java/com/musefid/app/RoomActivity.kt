@@ -31,6 +31,8 @@ class RoomActivity : Activity() {
     private lateinit var chip: TextView
     private lateinit var halt: Button
 
+    private lateinit var box: EditText
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val arr = runCatching { JSONArray(File(filesDir, "accounts.json").readText()) }.getOrDefault(JSONArray())
@@ -58,6 +60,20 @@ class RoomActivity : Activity() {
                 .setItems(turns.map { "$it giliran" }.toTypedArray()) { _, i -> rounds = turns[i]; count.text = "$rounds giliran ▾" }
                 .glass()
         }
+        val styles = listOf("Singkat", "Detail", "Bebas")
+        val styleFile = File(room, "style")
+        Talk.style = runCatching { styleFile.readText() }.getOrDefault("Singkat")
+        val mode = Button(this).apply { text = "Jawaban: ${Talk.style} ▾" }
+        mode.setOnClickListener {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("Gaya jawaban AI")
+                .setItems(arrayOf("Singkat (maks 80 kata)", "Detail (maks 300 kata)", "Bebas (tanpa aturan)")) { _, i ->
+                    Talk.style = styles[i]
+                    styleFile.writeText(styles[i])
+                    mode.text = "Jawaban: ${styles[i]} ▾"
+                }
+                .glass()
+        }
         val input = EditText(this).apply {
             hint = "Pesan atau topik diskusi"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
@@ -72,7 +88,7 @@ class RoomActivity : Activity() {
             if (ids.isEmpty()) toast("AI yang dicentang belum aktif. Buka dulu halamannya.")
             else if (text.isNotEmpty()) {
                 Talk.add("Kamu", text)
-                ids.forEach { Talk.post(it, text) }
+                ids.forEach { Talk.post(it, if (Talk.style == "Bebas") text else "$text\n\n(${Talk.rules()})") }
                 input.setText("")
             }
         }
@@ -82,12 +98,30 @@ class RoomActivity : Activity() {
             if (ids.size < 2) toast("Centang minimal 2 AI yang aktif")
             else if (text.isNotEmpty()) {
                 val n = rounds
-                Talk.group = ids; Talk.topic = text; Talk.turn = 0; Talk.left = n
+                Talk.tasks = emptyList(); Talk.group = ids; Talk.topic = text; Talk.turn = 0; Talk.left = n
                 Talk.add("Sistem", "Diskusi $n giliran: $text")
-                Talk.ask(ids[0], "Diskusi bersama AI lain. Topik: $text\nBeri pendapat singkat, maksimal 80 kata.")
+                Talk.ask(ids[0], Talk.prompt(ids[0]))
                 input.setText("")
             }
         }
+        box = input
+        val polish = button("Rapikan") {
+            val text = input.text.toString().trim()
+            val ids = active().filter { it in picked }
+            if (text.isEmpty()) toast("Ketik idemu dulu")
+            else if (ids.isEmpty()) toast("Centang AI yang aktif dulu")
+            else android.app.AlertDialog.Builder(this)
+                .setTitle("AI mana yang merapikan?")
+                .setItems(ids.map { names[it].orEmpty() }.toTypedArray()) { _, i ->
+                    val team = ids.joinToString { names[it].orEmpty().substringBefore(" · ") }
+                    Talk.add("Sistem", "Merapikan: $text")
+                    Talk.polishing = Talk.post(ids[i], "Kamu ahli prompt. Ubah ide di bawah menjadi satu prompt siap pakai untuk tim AI: $team. " +
+                        "Sebutkan tugas tiap AI secara berurutan, format hasil, batasan, dan kriteria selesai. Jangan kerjakan idenya. " +
+                        "Balas HANYA isi prompt, maksimal 150 kata.\nIde: $text")
+                }
+                .glass()
+        }
+        val flow = button("Alur") { editFlow(input.text.toString().trim()) }
         val stop = button("Stop") {
             Talk.stop()
             Talk.add("Sistem", "Diskusi dihentikan")
@@ -122,7 +156,7 @@ class RoomActivity : Activity() {
         halt = stop
         fun label(value: String, size: Float) = TextView(this).apply { text = value; textSize = size; setTextColor(Color.WHITE) }
         fun lp(w: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, -2, weight).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-        listOf(send, talk, stop, clear, share, target, count).forEach {
+        listOf(send, talk, stop, clear, share, target, count, mode, polish, flow).forEach {
             Glass.dress(it, style)
             it.isAllCaps = false
             it.minWidth = 0
@@ -132,7 +166,7 @@ class RoomActivity : Activity() {
             it.background = Glass.accent(this, style)
             it.setTextColor(Color.rgb(8, 17, 31))
         }
-        listOf(input, target, count, status, chip).forEach { it.background = Glass.panel(this, style) }
+        listOf(input, target, count, mode, polish, flow, status, chip).forEach { it.background = Glass.panel(this, style) }
         input.setPadding(dp(16), dp(12), dp(16), dp(12))
         share.textSize = 12f
         share.minHeight = 0
@@ -151,6 +185,7 @@ class RoomActivity : Activity() {
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(status, lp(-1))
             addView(LinearLayout(context).apply { addView(target, lp(0, 1f)); addView(count, lp(0, 1f)); addView(clear, lp(-2)) })
+            addView(LinearLayout(context).apply { addView(mode, lp(0, 1.6f)); addView(polish, lp(0, 1f)); addView(flow, lp(0, 1f)) })
             addView(input, lp(-1))
             addView(LinearLayout(context).apply { addView(send, lp(0, 1f)); addView(talk, lp(0, 1f)); addView(stop, lp(0, 1f)) })
         }
@@ -173,6 +208,60 @@ class RoomActivity : Activity() {
     }
 
     private fun active() = names.keys.filter { System.currentTimeMillis() - File(room, "alive_$it").lastModified() < 6000 }
+
+    // Susun langkah: tiap AI baru dikirimi setelah hasil langkah sebelumnya masuk
+    private fun editFlow(goal: String) {
+        val ids = active()
+        if (ids.isEmpty()) return toast("Belum ada AI yang aktif")
+        val file = File(room, "flow")
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(4), dp(20), dp(4)) }
+        val rows = mutableListOf<Pair<Button, EditText>>()
+        fun addStep(id: String, task: String) {
+            val block = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
+            val who = Button(this).apply { isAllCaps = false; tag = id; text = "${names[id]} ▾" }
+            val input = EditText(this).apply { hint = "Tugas AI ini"; setText(task); setTextColor(Color.WHITE); setHintTextColor(Color.GRAY) }
+            val row = who to input
+            who.setOnClickListener {
+                android.app.AlertDialog.Builder(this)
+                    .setItems(ids.map { names[it].orEmpty() }.toTypedArray()) { _, i -> who.tag = ids[i]; who.text = "${names[ids[i]]} ▾" }
+                    .glass()
+            }
+            val remove = Button(this).apply { text = "×"; contentDescription = "Hapus langkah" }
+            remove.setOnClickListener { form.removeView(block); rows.remove(row) }
+            block.addView(LinearLayout(this).apply { addView(who, LinearLayout.LayoutParams(0, -2, 1f)); addView(remove, LinearLayout.LayoutParams(dp(56), -2)) })
+            block.addView(input)
+            form.addView(block, form.childCount - 1)
+            rows.add(row)
+        }
+        val more = Button(this).apply { text = "+ Tambah langkah"; isAllCaps = false }
+        form.addView(more)
+        more.setOnClickListener { addStep(ids[rows.size % ids.size], "") }
+        val saved = runCatching { JSONArray(file.readText()) }.getOrDefault(JSONArray())
+        for (i in 0 until saved.length()) saved.getJSONObject(i).let { if (it.getString("id") in ids) addStep(it.getString("id"), it.getString("task")) }
+        if (rows.isEmpty()) {
+            addStep(ids[0], "")
+            addStep(ids[1 % ids.size], "")
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Alur kerja")
+            .setView(ScrollView(this).apply { addView(form) })
+            .setPositiveButton("Jalankan") { _, _ ->
+                val steps = rows.map { (who, input) -> who.tag as String to input.text.toString().trim() }
+                file.writeText(JSONArray(steps.map { JSONObject().put("id", it.first).put("task", it.second) }).toString())
+                if (steps.isEmpty() || steps.any { it.second.isEmpty() }) toast("Isi tugas di tiap langkah, lalu tekan Jalankan lagi")
+                else {
+                    Talk.stop()
+                    Talk.group = steps.map { it.first }
+                    Talk.tasks = steps.map { it.second }
+                    Talk.topic = goal; Talk.turn = 0; Talk.left = steps.size
+                    Talk.add("Sistem", "Alur: " + steps.mapIndexed { i, step -> "${i + 1}. ${names[step.first]}: ${step.second}" }.joinToString("\n"))
+                    Talk.ask(Talk.group[0], Talk.prompt(Talk.group[0]))
+                    box.setText("")
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .glass()
+    }
 
     // Daftar centang, dikelompokkan per akun
     private fun choose(picked: MutableSet<String>, done: () -> Unit) {
@@ -248,6 +337,7 @@ class RoomActivity : Activity() {
     private fun refresh() {
         status.text = names.entries.joinToString("\n") { (id, name) -> "$name: ${state(id)}" }
         chip.text = "${names.keys.count { state(it) == "siap" }}/${names.size} siap"
+        Talk.draft?.let { box.setText(it); Talk.draft = null }
         halt.visibility = if (Talk.left > 0) android.view.View.VISIBLE else android.view.View.GONE
         val size = chat.length()
         if (size != shown) {
@@ -279,6 +369,27 @@ object Talk {
     var topic = ""
     var turn = 0
     var left = 0
+    var style = "Singkat"
+    var tasks = listOf<String>() // kosong = diskusi biasa, terisi = mode Alur
+    var polishing = ""
+    var draft: String? = null
+
+    fun rules() = "Aturan: langsung ke isi dan kerjakan sekarang. Tanpa salam, pujian, mengulang tugas, atau janji akan mengerjakan. " +
+        "Bahasa Indonesia. Maksimal ${if (style == "Detail") 300 else 80} kata."
+
+    // Tiap giliran membawa nama, tugas, dan balasan sebelumnya
+    fun prompt(id: String, previous: String = ""): String {
+        val me = names[id].orEmpty().substringBefore(" · ")
+        if (tasks.isNotEmpty()) return "Kamu adalah $me, langkah ${turn + 1} dari ${tasks.size} dalam alur kerja tim AI." +
+            (if (topic.isEmpty()) "" else "\nTujuan: $topic") + "\nTugasmu: ${tasks[turn]}" +
+            (if (previous.isEmpty()) "" else "\n\nHasil langkah sebelumnya dari $previous") +
+            (if (left == 1) "\n\nLangkah terakhir: cek hasil terhadap tujuan, lalu tulis hasil akhir lengkap." else "") +
+            (if (style == "Bebas") "" else "\n\n${rules()}")
+        return "Diskusi tim AI. Kamu adalah $me. Kerjakan hanya bagianmu.\nTugas: $topic" +
+            (if (previous.isEmpty()) "" else "\n\nHasil sebelumnya dari $previous") +
+            (if (left == 1) "\n\nIni giliran terakhir: tulis hasil akhir gabungan." else "") +
+            (if (style == "Bebas") "" else "\n\n${rules()}")
+    }
 
     fun start(dir: File, accounts: Map<String, String>) {
         room = dir
@@ -304,6 +415,7 @@ object Talk {
     fun stop() {
         left = 0
         waiting = ""
+        polishing = ""
         stoppedAt = System.currentTimeMillis()
         room.listFiles { f -> f.name.startsWith("in_") }?.forEach { it.delete() }
     }
@@ -319,14 +431,18 @@ object Talk {
             // Balasan untuk pesan sebelum Stop dibuang
             if (name == null || (number.toLongOrNull() ?: 0L) <= stoppedAt) return@forEach
             add(name, reply.removePrefix("!"))
+            if (number == polishing) {
+                polishing = ""
+                if (!reply.startsWith("!")) draft = reply
+            }
             if (left > 0 && number == waiting && group[turn] == id) {
                 left--
                 if (reply.startsWith("!") || left == 0) {
                     left = 0
-                    add("Sistem", "Diskusi selesai")
+                    add("Sistem", if (reply.startsWith("!")) "Berhenti: $name gagal membalas" else "Selesai")
                 } else {
                     turn = (turn + 1) % group.size
-                    ask(group[turn], "Topik: $topic\n$name berkata: $reply\nTanggapi singkat, maksimal 80 kata.")
+                    ask(group[turn], prompt(group[turn], "$name: $reply"))
                 }
             }
         }
