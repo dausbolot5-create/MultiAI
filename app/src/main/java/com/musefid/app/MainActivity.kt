@@ -16,7 +16,6 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.os.Build
 import android.webkit.RenderProcessGoneDetail
-import android.webkit.WebStorage
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
@@ -190,7 +189,15 @@ open class MainActivity : Activity() {
         setDownloadListener { url, agent, disposition, mime, _ ->
             download(this, url, agent, disposition, mime)
         }
+        settings.setSupportMultipleWindows(true) // login Google memakai popup
         webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(v: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message): Boolean {
+                if (!isUserGesture || v !== web) return false
+                (resultMsg.obj as WebView.WebViewTransport).webView = createPopup(id)
+                resultMsg.sendToTarget()
+                return true
+            }
+
             override fun onPermissionRequest(request: PermissionRequest) = askMedia(this@apply, request)
 
             override fun onProgressChanged(v: WebView, value: Int) {
@@ -241,6 +248,38 @@ open class MainActivity : Activity() {
                 if (detail.isNotEmpty()) toast(detail)
             }
         }
+    }
+
+    private var popup: WebView? = null
+
+    // Popup harus memakai profil yang sama supaya hasil login sampai ke halaman asalnya
+    private fun createPopup(id: String): WebView {
+        closePopup()
+        val child = WebView(this)
+        if (multi) WebViewCompat.setProfile(child, id)
+        child.settings.javaScriptEnabled = true
+        child.settings.domStorageEnabled = true
+        child.settings.allowFileAccess = false
+        child.webViewClient = object : WebViewClient() {
+            override fun onReceivedHttpAuthRequest(v: WebView, handler: HttpAuthHandler, host: String, realm: String) {
+                if (realm == "musefid" && host.substringBefore(':') == "127.0.0.1") handler.proceed("musefid", token) else handler.cancel()
+            }
+        }
+        child.webChromeClient = object : WebChromeClient() {
+            override fun onCloseWindow(window: WebView) {
+                window.post { if (popup === window) closePopup() }
+            }
+        }
+        container.addView(child)
+        popup = child
+        return child
+    }
+
+    private fun closePopup() {
+        val child = popup ?: return
+        popup = null
+        container.removeView(child)
+        child.destroy()
     }
 
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
@@ -306,6 +345,7 @@ open class MainActivity : Activity() {
     }
 
     private fun closeWeb() {
+        closePopup()
         upload?.onReceiveValue(null)
         upload = null
         media?.deny()
@@ -340,6 +380,7 @@ open class MainActivity : Activity() {
         // Proxy WebView berlaku se-aplikasi: kalau proxy berbeda, tutup semua halaman
         if (activeProxy != account.proxy) closeWeb()
         if (!keepFile().exists()) web?.onPause()
+        closePopup()
         container.removeAllViews()
         val info = if (account.proxy.isEmpty()) "tanpa proxy" else Core.parseProxy(account.proxy).ifEmpty { "proxy rusak, isi ulang" }
         picker.text = "${serviceOf(account.id).name}: ${account.name}  •  ${if (account.proxy.isEmpty()) "tanpa proxy" else "Proxy"} ▾"
@@ -415,7 +456,6 @@ open class MainActivity : Activity() {
             "+ Tambah akun" to { addAccount() },
             "Ganti nama" to { renameAccount() },
             "Ganti avatar" to { pickAvatar() },
-            "Reset sesi" to { confirmReset() },
             "Hapus akun" to { confirmDelete() },
             "Hapus AI" to { confirmDeleteService(current) },
             "Ruang AI" to { startActivity(Intent(this, RoomActivity::class.java)) },
@@ -725,24 +765,6 @@ open class MainActivity : Activity() {
             .glass()
     }
 
-    private fun confirmReset() {
-        val page = web ?: return
-        AlertDialog.Builder(this)
-            .setTitle("Reset sesi akun ini?")
-            .setMessage("Login SEMUA AI di akun ini dihapus. Kamu harus login lagi.")
-            .setPositiveButton("Reset") { _, _ ->
-                if (page !in webs.values) return@setPositiveButton
-                val profile = if (multi) WebViewCompat.getProfile(page) else null
-                (profile?.webStorage ?: WebStorage.getInstance()).deleteAllData()
-                page.clearCache(true)
-                (profile?.cookieManager ?: CookieManager.getInstance()).removeAllCookies {
-                    if (page in webs.values) page.loadUrl(serviceOf(activeId).url)
-                }
-            }
-            .setNegativeButton("Batal", null)
-            .glass()
-    }
-
     private fun renameAccount() {
         val account = accounts.first { it.id == activeId }
         val input = EditText(this).apply {
@@ -818,6 +840,11 @@ open class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        val child = popup
+        if (child != null) {
+            if (child.canGoBack()) child.goBack() else closePopup()
+            return
+        }
         val page = web
         if (page != null && page.canGoBack()) page.goBack() else moveTaskToBack(true) // jangan dihancurkan, biar tidak load ulang
     }
