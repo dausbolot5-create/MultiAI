@@ -49,33 +49,40 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
         tmp.renameTo(File(room, "out_$id-${job.second}"))
     }
 
+    // Pemilih balasan per situs; bisa berubah kalau tampilan situs diubah
+    private val answers = "({'gemini.google.com':'model-response message-content'," +
+        "'chatgpt.com':'[data-message-author-role=assistant]'," +
+        "'claude.ai':'.font-claude-response,.font-claude-message'," +
+        "'chat.deepseek.com':'.ds-markdown'," +
+        "'chat.qwen.ai':'.qwen-markdown,.response-message-content'}[location.hostname]||'.markdown,.prose,[class*=markdown]')"
+
     private fun send(id: String, page: WebView, text: String, tries: Int = 0) {
-        val script = "(function(m){var t=document.querySelector('textarea[aria-label=\"Kirim pesan\"],textarea[aria-label=\"Send message\"]')," +
-            "l=document.querySelector('[role=log]');if(!t||!l)return false;" +
-            "l.querySelectorAll('[dir=auto]').forEach(function(e){e.__mfOld=1});" +
-            "Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,m);" +
-            "t.dispatchEvent(new Event('input',{bubbles:true}));" +
-            "setTimeout(function(){t.focus();t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}));" +
-            "setTimeout(function(){if(!t.value)return;var b=Array.from(document.querySelectorAll('button[aria-label]')).find(function(x){return /^(kirim|send)/i.test(x.getAttribute('aria-label'))});if(b)b.click()},800)},500);" +
+        val script = "(function(m){var all=Array.from(document.querySelectorAll('textarea,[contenteditable=true]')).filter(function(x){return x.offsetWidth>0});" +
+            "var t=all[all.length-1];if(!t)return false;" +
+            "document.querySelectorAll(" + answers + ").forEach(function(e){e.__mfOld=1});t.focus();" +
+            "if(t.tagName==='TEXTAREA'){Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,m);t.dispatchEvent(new Event('input',{bubbles:true}))}" +
+            "else{document.execCommand('selectAll');document.execCommand('insertText',false,m)}" +
+            "setTimeout(function(){var b=Array.from(document.querySelectorAll('button')).find(function(x){" +
+            "return !x.disabled&&x.offsetWidth>0&&/send|kirim|submit/i.test((x.getAttribute('aria-label')||'')+' '+(x.getAttribute('data-testid')||'')+' '+x.className)});" +
+            "if(b)b.click();else t.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',keyCode:13,which:13,bubbles:true,cancelable:true}))},800);" +
             "return true})(" + JSONObject.quote(text) + ")"
         page.evaluateJavascript(script) {
             if (it == "true") {
-                watch(id, page, text, "", 0, 0)
+                watch(id, page, "", 0, 0)
             } else if (tries < 5) {
                 handler.postDelayed({ if (busy[id]?.first === page) send(id, page, text, tries + 1) }, 2000)
             } else {
-                finish(id, page, "!halaman chat belum terbuka, buka tab Obrolan akun ini")
+                finish(id, page, "!kotak pesan tidak ditemukan, cek halaman AI ini")
             }
             Unit
         }
     }
 
     // Balasan dianggap selesai kalau teksnya tidak berubah selama 8 detik
-    private fun watch(id: String, page: WebView, sent: String, last: String, same: Int, count: Int) {
-        val script = "(function(m){var l=document.querySelector('[role=log]');if(!l)return '';" +
-            "var clean=function(s){return s.replace(/\\s+/g,' ').trim()};" +
-            "return Array.from(l.querySelectorAll('[dir=auto]')).filter(function(e){return !e.__mfOld&&!e.parentElement.closest('[dir=auto]')})" +
-            ".map(function(e){return e.innerText.trim()}).filter(function(s){return s&&clean(s)!==clean(m)}).join('\\n')})(" + JSONObject.quote(sent) + ")"
+    private fun watch(id: String, page: WebView, last: String, same: Int, count: Int) {
+        val script = "(function(){var q=" + answers + ";return Array.from(document.querySelectorAll(q))" +
+            ".filter(function(e){return !e.__mfOld&&!(e.parentElement&&e.parentElement.closest(q))})" +
+            ".map(function(e){return e.innerText.trim()}).filter(Boolean).join('\\n')})()"
         handler.postDelayed({
             if (busy[id]?.first !== page) return@postDelayed
             page.evaluateJavascript(script) { raw ->
@@ -83,8 +90,8 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
                 val stable = if (now.isNotEmpty() && now == last) same + 1 else 0
                 when {
                     stable >= 4 -> finish(id, page, now)
-                    count >= 120 -> finish(id, page, now.ifEmpty { "!tidak ada balasan, cek akunnya" })
-                    else -> watch(id, page, sent, now, stable, count + 1)
+                    count >= 120 -> finish(id, page, now.ifEmpty { "!balasan tidak terbaca, cek halaman AI ini" })
+                    else -> watch(id, page, now, stable, count + 1)
                 }
             }
         }, 2000)

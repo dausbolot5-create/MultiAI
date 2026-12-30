@@ -36,7 +36,13 @@ class RoomActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val arr = runCatching { JSONArray(File(filesDir, "accounts.json").readText()) }.getOrDefault(JSONArray())
-        for (i in 0 until arr.length()) arr.getJSONObject(i).let { names[it.getString("id")] = it.getString("name") }
+        val services = Services.load(this)
+        for (i in 0 until arr.length()) arr.getJSONObject(i).let { o ->
+            services.forEach { s ->
+                val id = "${o.getString("id")}@${s.id}"
+                if (System.currentTimeMillis() - File(room, "alive_$id").lastModified() < 6000) names[id] = "${s.name} · ${o.getString("name")}"
+            }
+        }
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)) }
         scroll = ScrollView(this).apply { addView(list) }
         val target = spinner(listOf("Semua") + names.values)
@@ -69,7 +75,7 @@ class RoomActivity : Activity() {
                 val n = turns[count.selectedItemPosition]
                 Talk.group = ids; Talk.topic = text; Talk.turn = 0; Talk.left = n
                 Talk.add("Sistem", "Diskusi $n giliran: $text")
-                Talk.ask(ids[0], "Diskusi bersama Muse lain. Topik: $text\nBeri pendapat singkat, maksimal 80 kata.")
+                Talk.ask(ids[0], "Diskusi bersama AI lain. Topik: $text\nBeri pendapat singkat, maksimal 80 kata.")
                 input.setText("")
             }
         }
@@ -125,7 +131,7 @@ class RoomActivity : Activity() {
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(label("‹", 28f).apply { setPadding(dp(4), 0, dp(16), 0); setOnClickListener { finish() } })
-            addView(label("Ruang Muse", 18f), lp(0, 1f))
+            addView(label("Ruang AI", 18f), lp(0, 1f))
             addView(chip, lp(-2))
             addView(share, lp(-2))
         }
@@ -195,7 +201,7 @@ class RoomActivity : Activity() {
         if (size != shown) {
             shown = size
             list.removeAllViews()
-            if (size == 0L) bubble("Sistem", "💬\nPilih minimal 2 akun aktif untuk mulai diskusi.\nBuka dulu tiap akun sekali.")
+            if (size == 0L) bubble("Sistem", "💬\nPilih minimal 2 akun aktif untuk mulai diskusi.\nBuka dulu tiap AI sekali, lalu masuk ke Ruang.")
             else chat.readLines().takeLast(100).forEach { line ->
                 runCatching { JSONObject(line) }.getOrNull()?.let { bubble(it.getString("w"), it.getString("t")) }
             }

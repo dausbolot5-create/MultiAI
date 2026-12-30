@@ -346,20 +346,21 @@ open class MainActivity : Activity() {
         showAvatar()
         activeProxy = account.proxy
 
-        val cached = webs[account.id]
-        val page = cached ?: createWeb(account.id).also { webs[account.id] = it }
+        val key = "${account.id}@${account.service}"
+        val cached = webs[key]
+        val page = cached ?: createWeb(account.id).also { webs[key] = it }
         web = page
         container.addView(page)
         page.onResume()
         showProgress(if (cached == null) 0 else page.progress)
         retry.visibility = if (page in failed) View.VISIBLE else View.GONE
-        // Simpan paling banyak 2 halaman supaya RAM tidak penuh
-        while (webs.size > if (multi) 2 else 1) {
+        // Simpan paling banyak 5 halaman supaya RAM tidak penuh
+        while (webs.size > if (multi) 5 else 1) {
             val oldest = webs.keys.first()
             webs.remove(oldest)?.destroy()
         }
         if (cached == null) withProxy(account) {
-            if (webs[account.id] === page) page.loadUrl(serviceOf(account.id).url)
+            if (webs[key] === page) page.loadUrl(serviceOf(account.id).url)
         }
     }
 
@@ -417,6 +418,7 @@ open class MainActivity : Activity() {
             "Reset sesi" to { confirmReset() },
             "Hapus akun" to { confirmDelete() },
             "Hapus AI" to { confirmDeleteService(current) },
+            "Ruang AI" to { startActivity(Intent(this, RoomActivity::class.java)) },
             "Pengaturan" to { showSettings() },
         )
         AccountSheet.show(
@@ -434,7 +436,6 @@ open class MainActivity : Activity() {
         if (i < 0 || accounts[i].service == service.id) return
         accounts[i] = accounts[i].copy(service = service.id)
         save()
-        closeWeb()
         open(activeId)
     }
 
@@ -810,7 +811,7 @@ open class MainActivity : Activity() {
     }
 
     override fun onPause() {
-        if (multi) webs.keys.forEach { ProfileStore.getInstance().getProfile(it)?.cookieManager?.flush() }
+        if (multi) webs.keys.forEach { ProfileStore.getInstance().getProfile(it.substringBefore('@'))?.cookieManager?.flush() }
         else CookieManager.getInstance().flush()
         super.onPause()
     }

@@ -15,7 +15,7 @@ object Icons {
         "Ganti nama" -> R.drawable.ic_s_edit
         "Ganti avatar" -> R.drawable.ic_s_image
         "Reset sesi" -> R.drawable.ic_s_reset
-        "Ruang Muse" -> R.drawable.ic_s_room
+        "Ruang AI" -> R.drawable.ic_s_room
         "Pengaturan" -> R.drawable.ic_s_sliders
         else -> R.drawable.ic_s_sliders
     }

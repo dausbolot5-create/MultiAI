@@ -46,7 +46,7 @@ object AccountSheet {
 
         val tiles = LinearLayout(a)
         accounts.forEach { (id, name) ->
-            val alive = System.currentTimeMillis() - File(a.filesDir, "room/alive_$id").lastModified() < 6000
+            val alive = File(a.filesDir, "room").listFiles().orEmpty().any { it.name.startsWith("alive_$id@") && System.currentTimeMillis() - it.lastModified() < 6000 }
             val avatar = ImageView(a).apply {
                 background = Glass.panel(a, s.copy(opacity = 45), 999)
                 val file = File(a.filesDir, "avatar_$id.png")
