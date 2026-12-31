@@ -139,6 +139,7 @@ class RoomActivity : Activity() {
                 }
                 .glass()
         }
+        val preset = button("Preset") { presets() }
         val flow = button("Alur") { editFlow(input.text.toString().trim()) }
         val stop = button("Stop") {
             Talk.stop()
@@ -174,7 +175,7 @@ class RoomActivity : Activity() {
         halt = stop
         fun label(value: String, size: Float) = TextView(this).apply { text = value; textSize = size; setTextColor(Color.WHITE) }
         fun lp(w: Int, weight: Float = 0f) = LinearLayout.LayoutParams(w, -2, weight).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-        listOf(send, talk, stop, clear, share, target, count, mode, polish, flow).forEach {
+        listOf(send, talk, stop, clear, share, target, count, mode, polish, flow, preset).forEach {
             Glass.dress(it, style)
             it.isAllCaps = false
             it.minWidth = 0
@@ -184,7 +185,7 @@ class RoomActivity : Activity() {
             it.background = Glass.accent(this, style)
             it.setTextColor(Color.rgb(8, 17, 31))
         }
-        listOf(input, target, count, mode, polish, flow, status, chip).forEach { it.background = Glass.panel(this, style) }
+        listOf(input, target, count, mode, polish, flow, preset, status, chip).forEach { it.background = Glass.panel(this, style) }
         input.setPadding(dp(16), dp(12), dp(16), dp(12))
         share.textSize = 12f
         share.minHeight = 0
@@ -203,7 +204,7 @@ class RoomActivity : Activity() {
             addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(status, lp(-1))
             addView(LinearLayout(context).apply { addView(target, lp(0, 1f)); addView(count, lp(0, 1f)); addView(clear, lp(-2)) })
-            addView(LinearLayout(context).apply { addView(mode, lp(0, 1.6f)); addView(polish, lp(0, 1f)); addView(flow, lp(0, 1f)) })
+            addView(LinearLayout(context).apply { addView(mode, lp(0, 1.6f)); addView(polish, lp(0, 1f)); addView(flow, lp(0, 1f)); addView(preset, lp(0, 1f)) })
             addView(input, lp(-1))
             addView(LinearLayout(context).apply { addView(send, lp(0, 1f)); addView(talk, lp(0, 1f)); addView(stop, lp(0, 1f)) })
         }
@@ -226,6 +227,36 @@ class RoomActivity : Activity() {
     }
 
     private fun active() = names.keys.filter { System.currentTimeMillis() - File(room, "alive_$it").lastModified() < 6000 }
+
+    private fun presets() {
+        val file = File(room, "presets")
+        val list = runCatching { JSONArray(file.readText()).let { a -> MutableList(a.length()) { a.getString(it) } } }.getOrDefault(mutableListOf())
+        fun labels() = list.map { it.replace('\n', ' ').take(60) }.toTypedArray()
+        val builder = android.app.AlertDialog.Builder(this)
+            .setTitle(if (list.isEmpty()) "Belum ada preset" else "Tempel preset")
+            .setPositiveButton("Simpan isi kotak") { _, _ ->
+                val text = box.text.toString().trim()
+                if (text.isEmpty()) toast("Ketik dulu di kotak pesan")
+                else {
+                    file.writeText(JSONArray(list + text).toString())
+                    toast("Preset disimpan")
+                }
+            }
+            .setNegativeButton("Tutup", null)
+        if (list.isNotEmpty()) {
+            builder.setItems(labels()) { _, i -> box.text.insert(box.selectionStart.coerceAtLeast(0), list[i]) }
+            builder.setNeutralButton("Hapus…") { _, _ ->
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Hapus preset")
+                    .setItems(labels()) { _, i ->
+                        list.removeAt(i)
+                        file.writeText(JSONArray(list).toString())
+                    }
+                    .glass()
+            }
+        }
+        builder.glass()
+    }
 
     // Susun langkah: tiap AI baru dikirimi setelah hasil langkah sebelumnya masuk
     private fun editFlow(goal: String) {

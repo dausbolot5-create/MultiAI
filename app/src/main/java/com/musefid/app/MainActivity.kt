@@ -85,10 +85,18 @@ open class MainActivity : Activity() {
     private lateinit var menuButton: Button
     private lateinit var rootView: FrameLayout
     private lateinit var floating: Button
-    private val agent by lazy { Agent(filesDir) { webs.toMap() } }
+    private val agent by lazy { Agent(filesDir, { key, page -> notifyReply(key, page) }) { webs.toMap() } }
     private val failed = mutableSetOf<WebView>()
     private var upload: ValueCallback<Array<Uri>>? = null
     private val retried = mutableSetOf<WebView>()
+    private val healed = mutableSetOf<WebView>() // halaman yang sudah dicoba dipulihkan
+    private var lastCrash = 0L
+    private val errors = ArrayDeque<String>()
+    private fun note(what: String) { errors.addLast(what); if (errors.size > 20) errors.removeFirst() }
+    private fun heal(v: WebView) {
+        if (v !in webs.values) return
+        if (healed.add(v)) v.reload() else if (v === web) retry.visibility = View.VISIBLE
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -227,10 +235,23 @@ open class MainActivity : Activity() {
 
             override fun onPageFinished(v: WebView, url: String?) {
                 if (v !in failed) retried.remove(v)
+                v.postDelayed({
+                    if (v in webs.values && v !in failed) v.evaluateJavascript(
+                        "!!document.body&&(document.body.innerText.trim().length>0||!!document.querySelector('textarea,input,[contenteditable],img,svg,canvas,iframe'))"
+                    ) { if (it == "false") { note("halaman kosong"); heal(v) } }
+                }, 12000)
             }
 
             override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean {
-                v.post { if (v in webs.values) { closeWeb(); open(activeId) } }
+                note("proses halaman mati")
+                v.post {
+                    if (v in webs.values) {
+                        val again = System.currentTimeMillis() - lastCrash < 60_000
+                        lastCrash = System.currentTimeMillis()
+                        closeWeb()
+                        if (again) toast("Halaman mati dua kali. Ketuk nama AI untuk membuka lagi.") else open(activeId)
+                    }
+                }
                 return true
             }
 
@@ -239,13 +260,103 @@ open class MainActivity : Activity() {
                 if (realm == "musefid" && host.substringBefore(':') == "127.0.0.1") handler.proceed("musefid", token) else handler.cancel()
             }
 
+            override fun onReceivedHttpError(v: WebView, request: WebResourceRequest, response: android.webkit.WebResourceResponse) {
+                if (!request.isForMainFrame) return
+                note("HTTP ${response.statusCode}")
+                if (response.statusCode >= 500) v.postDelayed({ heal(v) }, 3000)
+            }
+
             override fun onReceivedError(v: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (!request.isForMainFrame) return
                 failed.add(v)
+                note("gagal muat ${error.errorCode}")
                 if (retried.add(v)) v.postDelayed({ if (v in webs.values) v.reload() }, 3000)
                 if (v === web) retry.visibility = View.VISIBLE
                 val detail = Core.lastError()
                 if (detail.isNotEmpty()) toast(detail)
+            }
+        }
+    }
+
+    private fun turnOff() {
+        val account = accounts.find { it.id == activeId } ?: return
+        AlertDialog.Builder(this)
+            .setTitle("Matikan (login tetap tersimpan)")
+            .setItems(arrayOf("${serviceOf(activeId).name} saja", "Semua AI di ${account.name}")) { _, i ->
+                closePopup()
+                val keys = if (i == 0) listOf("${account.id}@${account.service}") else webs.keys.filter { it.startsWith("${account.id}@") }
+                keys.forEach { key ->
+                    webs.remove(key)?.let {
+                        if (web === it) web = null
+                        container.removeView(it)
+                        failed.remove(it)
+                        it.destroy()
+                    }
+                }
+                retry.visibility = View.GONE
+                showProgress(0)
+                toast("Dimatikan. Ketuk nama AI di menu untuk menyalakan lagi.")
+            }
+            .glass()
+    }
+
+    private fun notifyReply(key: String, page: WebView) {
+        if (!File(filesDir, "notify").exists()) return
+        if (page === web && page.hasWindowFocus()) return
+        val account = accounts.find { it.id == key.substringBefore('@') } ?: return
+        val service = Services.load(this).find { it.id == key.substringAfter('@') } ?: return
+        val manager = getSystemService(android.app.NotificationManager::class.java)
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(android.app.NotificationChannel("balas", "Balasan baru", android.app.NotificationManager.IMPORTANCE_DEFAULT))
+            android.app.Notification.Builder(this, "balas")
+        } else {
+            @Suppress("DEPRECATION") android.app.Notification.Builder(this)
+        }
+        val tap = android.app.PendingIntent.getActivity(
+            this, key.hashCode(), Intent(this, javaClass).putExtra("id", account.id).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        runCatching {
+            manager.notify(key.hashCode(), builder.setSmallIcon(android.R.drawable.stat_notify_chat)
+                .setContentTitle("${service.name}: balasan baru").setContentText(account.name)
+                .setContentIntent(tap).setAutoCancel(true).build())
+        }
+    }
+
+    private fun toggleNotify() {
+        val file = File(filesDir, "notify")
+        if (file.exists()) file.delete() else {
+            file.createNewFile()
+            if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
+            toast("Nyalakan juga Jaga akun hidup supaya jalan di latar")
+        }
+    }
+
+    // Tanpa isi chat, cookie, alamat, atau nama akun
+    private fun report() {
+        val lines = mutableListOf(
+            "MultiAI ${packageManager.getPackageInfo(packageName, 0).versionName} (${packageManager.getPackageInfo(packageName, 0).let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode else 0L }})",
+            "Android ${Build.VERSION.SDK_INT}, ${Build.MANUFACTURER} ${Build.MODEL}",
+            "WebView ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName}",
+            "Akun ${accounts.size}, AI ${Services.load(this).size}, multi $multi, slot $slot",
+            "Jaga hidup ${keepFile().exists()}, notifikasi ${File(filesDir, "notify").exists()}, proxy ${!activeProxy.isNullOrEmpty()}",
+            "Error: ${errors.joinToString().ifEmpty { "tidak ada" }}",
+        )
+        fun copy() {
+            getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("laporan", lines.joinToString("\n")))
+            toast("Laporan disalin, tinggal tempel")
+        }
+        val pages = webs.values.toList()
+        var waiting = pages.size
+        if (waiting == 0) return copy()
+        val script = "(function(){var h=location.hostname;var known=['gemini.google.com','chatgpt.com','claude.ai','chat.deepseek.com','chat.qwen.ai'];" +
+            "return (known.indexOf(h)<0?'lain':h)+' kotak='+document.querySelectorAll('textarea,[contenteditable=true]').length+" +
+            "' balasan='+document.querySelectorAll(" + agent.answers + ").length+' status='+document.readyState})()"
+        pages.forEach { page ->
+            page.evaluateJavascript(script) {
+                lines.add("Halaman: ${it?.trim('"')}")
+                if (--waiting == 0) copy()
             }
         }
     }
@@ -352,6 +463,7 @@ open class MainActivity : Activity() {
         media = null
         failed.clear()
         retried.clear()
+        healed.clear()
         showProgress(0)
         retry.visibility = View.GONE
         container.removeAllViews()
@@ -455,6 +567,7 @@ open class MainActivity : Activity() {
             "Ganti nama" to { renameAccount() },
             "Ganti avatar" to { pickAvatar() },
             "Hapus akun" to { confirmDelete() },
+            "Matikan" to { turnOff() },
             "Hapus AI" to { confirmDeleteService(current) },
             "Ruang AI" to { startActivity(Intent(this, RoomActivity::class.java)) },
             "Pengaturan" to { showSettings() },
@@ -471,7 +584,7 @@ open class MainActivity : Activity() {
 
     private fun openService(service: Service) {
         val i = accounts.indexOfFirst { it.id == activeId }
-        if (i < 0 || accounts[i].service == service.id) return
+        if (i < 0 || (accounts[i].service == service.id && web != null)) return
         accounts[i] = accounts[i].copy(service = service.id)
         save()
         open(activeId)
@@ -536,6 +649,8 @@ open class MainActivity : Activity() {
             Setting("Unduhan", "Lihat log unduhan") { showLog() },
             Setting("Bersihkan cache", "Hapus file sementara") { clearCache() },
             Setting("Tema Liquid Glass", "Warna, background, blur") { startActivity(Intent(this, GlassActivity::class.java)) },
+            Setting("Notifikasi balasan", "Beri tahu saat AI selesai menjawab", File(filesDir, "notify").exists()) { toggleNotify() },
+            Setting("Laporan diagnostik", "Salin tanpa isi chat dan nama") { report() },
             Setting("Diagnostik chat", "Periksa pembacaan chat") { probeChat() },
         ))
     }

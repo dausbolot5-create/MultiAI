@@ -34,9 +34,9 @@ object SettingsSheet {
             setOnClickListener { dialog.dismiss() }
         })
         val groups = listOf(
-            "AKUN & KONEKSI" to listOf("Jaga akun hidup", "Proxy", "Cek IP"),
+            "AKUN & KONEKSI" to listOf("Jaga akun hidup", "Notifikasi balasan", "Proxy", "Cek IP"),
             "TAMPILAN" to listOf("Tema Liquid Glass", "Tombol melayang"),
-            "ALAT & DATA" to listOf("Bank API key", "Unduhan", "Bersihkan cache", "Diagnostik chat"),
+            "ALAT & DATA" to listOf("Bank API key", "Unduhan", "Bersihkan cache", "Laporan diagnostik", "Diagnostik chat"),
         )
         val accent = android.graphics.Color.parseColor(Glass.presets[s.preset].accent)
         val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())

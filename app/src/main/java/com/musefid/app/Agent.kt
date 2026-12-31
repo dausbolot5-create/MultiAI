@@ -7,16 +7,39 @@ import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.File
 
-class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
+class Agent(dir: File, private val onReply: (String, WebView) -> Unit, private val pages: () -> Map<String, WebView>) {
     private val room = File(dir, "room").apply { mkdirs() }
     private val handler = Handler(Looper.getMainLooper())
     private val busy = mutableMapOf<String, Pair<WebView, String>>() // halaman, nomor pesan
+    private val seen = mutableMapOf<String, Pair<String, Int>>() // "path|panjang", berapa kali bertambah
+    private var beat = 0
+
+    // Balasan baru: teks terakhir bertambah minimal dua kali lalu diam
+    private fun look(id: String, page: WebView) {
+        val script = "(function(){var a=document.querySelectorAll(" + answers + ");var e=a[a.length-1];" +
+            "return location.pathname+'|'+(e?e.innerText.length:0)})()"
+        page.evaluateJavascript(script) { raw ->
+            val now = raw?.trim('"') ?: return@evaluateJavascript
+            val (old, grown) = seen[id] ?: (now to 0)
+            val samePath = old.substringBeforeLast('|') == now.substringBeforeLast('|')
+            val size = now.substringAfterLast('|').toIntOrNull() ?: 0
+            val before = old.substringAfterLast('|').toIntOrNull() ?: 0
+            seen[id] = now to when {
+                !samePath -> 0
+                size > before -> grown + 1
+                size == before && grown >= 2 -> 0.also { onReply(id, page) }
+                else -> grown
+            }
+        }
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             // Halaman yang sudah ditutup tidak akan membalas lagi
             busy.toMap().forEach { (id, job) ->
                 if (pages()[id] !== job.first) finish(id, job.first, "!halaman ditutup sebelum balasan selesai")
             }
+            beat++
             pages().forEach { (id, page) ->
                 File(room, "alive_$id").writeText("1")
                 val job = room.listFiles { f -> f.name.startsWith("in_$id-") }?.minByOrNull { it.name }
@@ -28,6 +51,7 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
                 }
                 val mark = File(room, "busy_$id")
                 if (id in busy) mark.writeText("1") else mark.delete()
+                if (id in busy) seen.remove(id) else if (beat % 3 == 0) look(id, page)
             }
             handler.postDelayed(this, 1500)
         }
@@ -50,7 +74,7 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
     }
 
     // Pemilih balasan per situs; bisa berubah kalau tampilan situs diubah
-    private val answers = "({'gemini.google.com':'model-response message-content'," +
+    val answers: String get() = "({'gemini.google.com':'model-response message-content'," +
         "'chatgpt.com':'[role=region] [dir=auto]:not([contenteditable=true]):not([contenteditable=true] *)'," +
         "'claude.ai':'[data-testid=assistant-message] p:not([data-testid=TurnStatus] *),[data-testid=assistant-message] pre:not([data-testid=TurnStatus] *),[data-testid=assistant-message] ul:not([data-testid=TurnStatus] *),[data-testid=assistant-message] ol:not([data-testid=TurnStatus] *),[data-testid=assistant-message] table:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h1:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h2:not([data-testid=TurnStatus] *),[data-testid=assistant-message] h4:not([data-testid=TurnStatus] *),[data-testid=assistant-message] blockquote:not([data-testid=TurnStatus] *)'," +
         "'chat.deepseek.com':'.ds-markdown'," +
