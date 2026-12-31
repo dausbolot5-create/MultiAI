@@ -15,6 +15,8 @@ import java.io.File
 
 // Penyimpanan skill Claude: disimpan sekali, dipakai di semua akun
 object Skills {
+    private const val LIMIT = 30L * 1024 * 1024
+
     fun dir(c: Context) = File(c.filesDir, "skills").apply { mkdirs() }
     fun list(c: Context) = dir(c).listFiles().orEmpty().sortedBy { it.name.lowercase() }
     fun uri(c: Context, file: File): Uri =
@@ -28,32 +30,59 @@ object Skills {
                 ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "skill.md"
             val type = name.substringAfterLast('.').lowercase()
             if (type !in listOf("md", "zip", "skill")) return toast(c, "Pilih file .md, .zip, atau .skill")
-            val bytes = c.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            val temp = File(c.cacheDir, "skill.tmp")
+            var total = 0L
+            c.contentResolver.openInputStream(uri)!!.use { input ->
+                temp.outputStream().use { out ->
+                    val buffer = ByteArray(65536)
+                    while (total <= LIMIT) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        out.write(buffer, 0, n)
+                        total += n
+                    }
+                }
+            }
+            if (total > LIMIT) {
+                temp.delete()
+                return toast(c, "Lebih dari 30 MB, Claude tidak menerima skill sebesar itu")
+            }
             // SKILL.md diberi nama sesuai baris "name:" supaya tidak saling menimpa
-            if (type == "md") Regex("(?m)^name:\\s*(.+)$").find(String(bytes))?.let {
+            if (type == "md") Regex("(?m)^name:\\s*(.+)$").find(temp.readText())?.let {
                 name = it.groupValues[1].trim().trim('"', '\'') + ".md"
             }
-            File(dir(c), name.replace('/', '_')).writeBytes(bytes)
+            temp.copyTo(File(dir(c), name.replace('/', '_')), overwrite = true)
+            temp.delete()
             toast(c, "Tersimpan: $name")
         }.onFailure { toast(c, "Gagal menyimpan skill") }
+    }
+
+    private fun remove(a: Activity) {
+        val files = list(a)
+        val checked = BooleanArray(files.size)
+        AlertDialog.Builder(a)
+            .setTitle("Centang yang mau dihapus")
+            .setMultiChoiceItems(files.map { it.name }.toTypedArray(), checked) { _, i, on -> checked[i] = on }
+            .setPositiveButton("Hapus") { _, _ ->
+                val gone = files.filterIndexed { i, _ -> checked[i] }
+                gone.forEach { it.delete() }
+                toast(a, "${gone.size} skill dihapus")
+            }
+            .setNegativeButton("Batal", null)
+            .glass()
     }
 
     fun manage(a: Activity, request: Int) {
         val files = list(a)
         val builder = AlertDialog.Builder(a)
-            .setTitle(if (files.isEmpty()) "Belum ada skill" else "Skill tersimpan (ketuk untuk hapus)")
+            .setTitle(if (files.isEmpty()) "Belum ada skill" else "Skill tersimpan")
             .setPositiveButton("Tambah skill") { _, _ ->
                 val pick = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
                 runCatching { a.startActivityForResult(pick, request) }.onFailure { toast(a, "Tidak ada aplikasi pemilih file") }
             }
             .setNegativeButton("Tutup", null)
-        if (files.isNotEmpty()) builder.setItems(files.map { it.name }.toTypedArray()) { _, i ->
-            AlertDialog.Builder(a)
-                .setTitle("Hapus ${files[i].name}?")
-                .setPositiveButton("Hapus") { _, _ -> files[i].delete() }
-                .setNegativeButton("Batal", null)
-                .glass()
-        }
+        if (files.isNotEmpty()) builder.setItems(files.map { "${it.name} (${(it.length() + 1023) / 1024} KB)" }.toTypedArray(), null)
+        if (files.isNotEmpty()) builder.setNeutralButton("Hapus skill") { _, _ -> remove(a) }
         builder.glass()
     }
 }
