@@ -215,16 +215,24 @@ open class MainActivity : Activity() {
             override fun onShowFileChooser(v: WebView, callback: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 upload?.onReceiveValue(null)
                 upload = callback
-                val intent = params.createIntent()
-                if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                return try {
-                    startActivityForResult(intent, 1)
-                    true
-                } catch (e: ActivityNotFoundException) {
-                    upload = null
-                    toast("Tidak ada aplikasi pemilih file")
-                    false
+                val skills = Skills.list(this@MainActivity)
+                if (skills.isNotEmpty() && Uri.parse(v.url ?: "").host == "claude.ai") {
+                    fun give(files: Array<Uri>?) {
+                        if (upload === callback) {
+                            callback.onReceiveValue(files)
+                            upload = null
+                        }
+                    }
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Pilih file")
+                        .setItems((skills.map { "Skill: ${it.name}" } + "Dari HP…").toTypedArray()) { _, i ->
+                            if (i < skills.size) give(arrayOf(Skills.uri(this@MainActivity, skills[i]))) else openChooser(params)
+                        }
+                        .setOnCancelListener { give(null) }
+                        .glass()
+                    return true
                 }
+                return openChooser(params)
             }
         }
         webViewClient = object : WebViewClient() {
@@ -447,12 +455,31 @@ open class MainActivity : Activity() {
             if (resultCode == RESULT_OK && uri != null) saveAvatar(uri)
             return
         }
+        if (requestCode == 5) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) Skills.add(this, uri)
+            return
+        }
         if (requestCode != 1) return
         val clip = data?.clipData
         val files = if (resultCode == RESULT_OK && clip != null) Array(clip.itemCount) { clip.getItemAt(it).uri }
             else WebChromeClient.FileChooserParams.parseResult(resultCode, data)
         upload?.onReceiveValue(files)
         upload = null
+    }
+
+    private fun openChooser(params: WebChromeClient.FileChooserParams): Boolean {
+        val intent = params.createIntent()
+        if (params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        return try {
+            startActivityForResult(intent, 1)
+            true
+        } catch (e: ActivityNotFoundException) {
+            upload?.onReceiveValue(null)
+            upload = null
+            toast("Tidak ada aplikasi pemilih file")
+            true
+        }
     }
 
     private fun closeWeb() {
@@ -569,6 +596,7 @@ open class MainActivity : Activity() {
             "Hapus akun" to { confirmDelete() },
             "Matikan" to { turnOff() },
             "Feed media" to { MediaFeed.show(this) },
+            "Skills" to { Skills.manage(this, 5) },
             "Hapus AI" to { confirmDeleteService(current) },
             "Ruang AI" to { startActivity(Intent(this, RoomActivity::class.java)) },
             "Pengaturan" to { showSettings() },

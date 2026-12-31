@@ -81,5 +81,9 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".GlassActivity" android:exported="false" />
+        <provider
+            android:name=".SkillProvider"
+            android:authorities="${applicationId}.skills"
+            android:exported="false" />
     </application>
 </manifest>
