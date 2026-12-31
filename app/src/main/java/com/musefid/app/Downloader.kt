@@ -31,11 +31,23 @@ class Downloader(
     companion object {
         const val KEEP_BLOBS = "(function(){var m=new Map(),make=URL.createObjectURL.bind(URL);" +
             "URL.createObjectURL=function(o){var u=make(o);if(o instanceof Blob){m.set(u,o);" +
-            "if(m.size>40)m.delete(m.keys().next().value)}return u};window.__mfBlobs=m})();"
+            "if(m.size>40)m.delete(m.keys().next().value)}return u};window.__mfBlobs=m;" +
+            "var n=new Map(),keep=function(a){if(a&&a.download&&/^(blob|data):/.test(a.href))n.set(a.href,a.download)};" +
+            "document.addEventListener('click',function(e){keep(e.target.closest&&e.target.closest('a[download]'))},true);" +
+            "var c=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){keep(this);return c.apply(this,arguments)};window.__mfNames=n})();"
     }
 
     fun start(url: String, disposition: String, mime: String) {
-        val name = nameRapi(URLUtil.guessFileName(url, disposition, mime))
+        val guess = nameRapi(URLUtil.guessFileName(url, disposition, mime))
+        if (!url.startsWith("blob:") && !url.startsWith("data:")) return fetch(url, guess, mime)
+        page.evaluateJavascript("(window.__mfNames&&window.__mfNames.get(${JSONObject.quote(url)}))||''") { raw ->
+            val real = (JSONTokener(raw ?: "null").nextValue() as? String).orEmpty().replace(Regex("[\\\\/:*?\"<>|]"), "_").takeLast(120)
+            // MIME dikosongkan supaya Android tidak menambah ekstensi lain ke nama asli
+            if (real.isEmpty()) fetch(url, guess, mime) else fetch(url, nameRapi(real), "")
+        }
+    }
+
+    private fun fetch(url: String, name: String, mime: String) {
         toast("Mengunduh $name")
         when {
             url.startsWith("blob:") -> blob(url, name, mime)
@@ -141,6 +153,7 @@ class Downloader(
                 resolver.delete(uri, null, null)
                 throw e
             }
+            MediaFeed.record(activity, name, uri)
             toast("Tersimpan di Download: $name")
         } else {
             val file = File(activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "${System.currentTimeMillis()}_$name")

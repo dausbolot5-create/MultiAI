@@ -45,7 +45,10 @@ object AccountSheet {
         }
 
         val tiles = LinearLayout(a)
-        accounts.forEach { (id, name) ->
+        val favFile = File(a.filesDir, "favorit")
+        fun favorites() = runCatching { favFile.readLines() }.getOrDefault(emptyList())
+        val first = favorites()
+        accounts.sortedBy { it.first !in first }.forEach { (id, name) ->
             val avatar = ImageView(a).apply {
                 background = Glass.panel(a, s.copy(opacity = 45), 999)
                 val file = File(a.filesDir, "avatar_$id.png")
@@ -59,6 +62,17 @@ object AccountSheet {
                 setPadding(px(8), px(12), px(8), px(10))
                 background = Glass.panel(a, if (id == current) s.copy(opacity = 45) else s)
                 val hasPhoto = File(a.filesDir, "avatar_$id.png").exists()
+                // Bintang favorit; urutan berubah saat menu dibuka lagi
+                addView(text(if (id in favorites()) "★" else "☆", 18f).apply {
+                    contentDescription = "Favorit"
+                    gravity = Gravity.END
+                    setOnClickListener {
+                        val now = favorites()
+                        val next = if (id in now) now - id else now + id
+                        favFile.writeText(next.joinToString("\n"))
+                        text = if (id in next) "★" else "☆"
+                    }
+                }, LinearLayout.LayoutParams(-1, -2))
                 addView(if (hasPhoto) avatar else text(name.take(1).uppercase(), 22f).apply {
                     background = Glass.panel(a, s.copy(opacity = 45), 999)
                 }, LinearLayout.LayoutParams(px(56), px(56)))

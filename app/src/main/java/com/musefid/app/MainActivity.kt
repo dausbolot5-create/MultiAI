@@ -568,6 +568,7 @@ open class MainActivity : Activity() {
             "Ganti avatar" to { pickAvatar() },
             "Hapus akun" to { confirmDelete() },
             "Matikan" to { turnOff() },
+            "Feed media" to { MediaFeed.show(this) },
             "Hapus AI" to { confirmDeleteService(current) },
             "Ruang AI" to { startActivity(Intent(this, RoomActivity::class.java)) },
             "Pengaturan" to { showSettings() },
