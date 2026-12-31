@@ -63,14 +63,14 @@ class RoomActivity : Activity() {
         val styles = listOf("Singkat", "Detail", "Bebas")
         val styleFile = File(room, "style")
         Talk.style = runCatching { styleFile.readText() }.getOrDefault("Singkat")
-        val mode = Button(this).apply { text = "Jawaban: ${Talk.style} ▾" }
+        val mode = Button(this).apply { text = "${Talk.style} ▾" }
         mode.setOnClickListener {
             android.app.AlertDialog.Builder(this)
                 .setTitle("Gaya jawaban AI")
                 .setItems(arrayOf("Singkat (maks 80 kata)", "Detail (maks 300 kata)", "Bebas (tanpa aturan)")) { _, i ->
                     Talk.style = styles[i]
                     styleFile.writeText(styles[i])
-                    mode.text = "Jawaban: ${styles[i]} ▾"
+                    mode.text = "${styles[i]} ▾"
                 }
                 .glass()
         }
@@ -98,9 +98,27 @@ class RoomActivity : Activity() {
             if (ids.size < 2) toast("Centang minimal 2 AI yang aktif")
             else if (text.isNotEmpty()) {
                 val n = rounds
-                Talk.tasks = emptyList(); Talk.group = ids; Talk.topic = text; Talk.turn = 0; Talk.left = n
-                Talk.add("Sistem", "Diskusi $n giliran: $text")
-                Talk.ask(ids[0], Talk.prompt(ids[0]))
+                // Urutan mengikuti nama yang disebut; "nama: tugas" (2 atau lebih) jadi alur
+                fun ai(id: String) = names[id].orEmpty().substringBefore(" · ")
+                val known = active().sortedBy { it !in picked }
+                val regex = Regex("\\b(" + known.map { Regex.escape(ai(it)) }.distinct().joinToString("|") + ")\\s*:", RegexOption.IGNORE_CASE)
+                val hits = regex.findAll(text).toList()
+                val steps = hits.mapIndexed { i, hit ->
+                    val end = hits.getOrNull(i + 1)?.range?.first ?: text.length
+                    known.first { ai(it).equals(hit.groupValues[1], true) } to text.substring(hit.range.last + 1, end).trim()
+                }.filter { it.second.isNotEmpty() }
+                if (steps.size >= 2) {
+                    Talk.group = steps.map { it.first }
+                    Talk.tasks = steps.map { it.second }
+                    Talk.topic = text.substring(0, hits[0].range.first).trim()
+                } else {
+                    Talk.tasks = emptyList()
+                    Talk.group = ids.sortedBy { text.indexOf(ai(it), ignoreCase = true).let { at -> if (at < 0) text.length else at } }
+                    Talk.topic = text
+                }
+                Talk.turn = 0; Talk.left = if (steps.size >= 2) steps.size else n
+                Talk.add("Sistem", (if (steps.size >= 2) "Alur otomatis: " else "Diskusi $n giliran: ") + text)
+                Talk.ask(Talk.group[0], Talk.prompt(Talk.group[0]))
                 input.setText("")
             }
         }
@@ -335,7 +353,8 @@ class RoomActivity : Activity() {
     }
 
     private fun refresh() {
-        status.text = names.entries.joinToString("\n") { (id, name) -> "$name: ${state(id)}" }
+        status.text = names.entries.filter { state(it.key) != "siap" }.joinToString("\n") { (id, name) -> "$name: ${state(id)}" }
+        status.visibility = if (status.text.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         chip.text = "${names.keys.count { state(it) == "siap" }}/${names.size} siap"
         Talk.draft?.let { box.setText(it); Talk.draft = null }
         halt.visibility = if (Talk.left > 0) android.view.View.VISIBLE else android.view.View.GONE
@@ -446,7 +465,7 @@ object Talk {
                 }
             }
         }
-        if (left > 0 && System.currentTimeMillis() - (waiting.toLongOrNull() ?: 0L) > 6 * 60_000) {
+        if (left > 0 && System.currentTimeMillis() - (waiting.toLongOrNull() ?: 0L) > 16 * 60_000) {
             stop()
             add("Sistem", "Diskusi dihentikan: akun tidak membalas")
         }

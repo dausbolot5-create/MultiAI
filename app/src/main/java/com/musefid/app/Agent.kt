@@ -92,8 +92,8 @@ class Agent(dir: File, private val pages: () -> Map<String, WebView>) {
                 val now = JSONTokener(raw ?: "null").nextValue() as? String ?: ""
                 val stable = if (now.isNotEmpty() && now == last) same + 1 else 0
                 when {
-                    stable >= 4 -> finish(id, page, now)
-                    count >= 120 -> finish(id, page, now.ifEmpty { "!balasan tidak terbaca, cek halaman AI ini" })
+                    stable >= 6 -> finish(id, page, now)
+                    count >= 450 -> finish(id, page, now.ifEmpty { "!balasan tidak terbaca, cek halaman AI ini" })
                     else -> watch(id, page, sent, now, stable, count + 1)
                 }
             }
